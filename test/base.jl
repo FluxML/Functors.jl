@@ -226,6 +226,21 @@ end
   @test od2[2] == 4
 end
 
+@testset "Base.Pairs of keywords is functor" begin
+  # https://github.com/FluxML/Functors.jl/issues/124
+  kw = pairs((dims = 1,))
+  @test fmap(identity, kw) === kw
+  kw2 = fmap(x -> 2x, pairs((a = [1, 2], b = 3)))
+  @test kw2 isa Base.Pairs
+  @test kw2 == pairs((a = [2, 4], b = 6))
+
+  # a closure capturing `kws...`
+  shift(; kws...) = x -> sum(x .+ kws[:b]; dims = kws[:dims])
+  g = fmap(x -> x isa AbstractArray ? Float32.(x) : x, shift(b = [1.0, 2.0], dims = 1))
+  @test g.kws == pairs((b = Float32[1, 2], dims = 1))
+  @test g(Float32[1 2; 3 4]) == Float32[7 9]
+end
+
 @testset "AbstractSet is functor" begin
   os = OrderedSet([1, 2])
   @test !Functors.isleaf(os)

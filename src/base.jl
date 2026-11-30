@@ -26,6 +26,10 @@ function functor(::Type{D}, x) where {D<:AbstractDict}
   return constructorof(D)([k => x[k] for k in keys(x)]...), identity
 end
 
+# `Base.Pairs` (the type of `kws...`) can't be rebuilt from a list of pairs.
+# When it wraps a NamedTuple, walk that instead, and rebuild with `pairs`.
+functor(::Type{<:Base.Pairs{<:Any,<:Any,<:Any,<:NamedTuple}}, x) = values(x), pairs
+
 ### 
 ### Base Types requiring special handling
 ###
