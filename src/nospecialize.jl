@@ -32,8 +32,9 @@ This is for code that reads a structure without rebuilding it, such as printing 
 counting its arrays. Calling `children(x)` compiles `functor` for each new type of `x`,
 while `nospecialize_children` is compiled once. For types that use the default `functor`, and
 for `Tuple`s, `NamedTuple`s, leaves defined by Functors and arrays which are not leaves,
-it reads the children directly. For types with their own `functor` or `children` methods,
-it calls `children(x)` and converts the result.
+it reads the children directly. This includes the parent of an `Adjoint`, `Transpose`
+or `PermutedDimsArray` with the usual unwrapping methods. For types with their own
+`functor` or `children` methods, it calls `children(x)` and converts the result.
 
 See also [`nospecialize_isleaf`](@ref Functors.nospecialize_isleaf).
 
@@ -113,7 +114,7 @@ end
 # Calling `children(x)` would compile `functor(::Type{T}, ::T)` for each new `T`, so instead
 # `which` tells us when Functors' own methods apply, and the result is cached for each `T`.
 @enum _ChildrenKind::UInt8 begin
-  _FIELDS  # the default `functor`, so the children are the fields of `x`
+  _FIELDS  # the children are exactly the fields of `x`
   _LEAF    # one of Functors' `@leaf` methods
   _ITSELF  # the children are `x` itself: a Tuple, NamedTuple or AbstractArray
   _CALL    # anything else: call `children(x)`
@@ -138,6 +139,29 @@ const _FUNCTOR_KINDS = let d = IdDict{Any, _ChildrenKind}()
     d[which(functor, Tuple{Type{typeof(x)}, typeof(x)})] = _LEAF
   end
   d
+end
+
+# For these wrappers the only child is the parent field. Check the methods used
+# to unwrap them too, since a custom adjoint, transpose or parent can change it.
+const _WRAPPER_METHODS = let d = IdDict{Any, Vector{Tuple{Any, Method}}}()
+  for (x, fs) in (([1]', (_adjoint, adjoint)), (transpose([1]), (_transpose, transpose)),
+                  (PermutedDimsArray([1], (1,)), (parent,)))
+    T = typeof(x)
+    d[which(functor, Tuple{Type{T}, T})] = [(f, which(f, Tuple{T})) for f in fs]
+  end
+  d
+end
+const _DEFAULT_GETPROPERTY = which(getproperty, Tuple{Any, Symbol})
+
+Base.@nospecializeinfer function _functor_kind(@nospecialize(T::Type))
+  m = _which(functor, Tuple{Type{T}, T})
+  checks = get(_WRAPPER_METHODS, m, nothing)
+  checks === nothing && return get(_FUNCTOR_KINDS, m, _CALL)
+  _which(getproperty, Tuple{T, Symbol}) === _DEFAULT_GETPROPERTY || return _CALL
+  for (f, method) in checks
+    _which(f, Tuple{T}) === method || return _CALL
+  end
+  return _FIELDS
 end
 
 const _KINDS = IdDict{Any, _Kinds}()
@@ -166,7 +190,7 @@ end
 Base.@nospecializeinfer function _find_kinds(@nospecialize(T::Type))
   kind = _CALL
   if _which(children, Tuple{T}) === _DEFAULT_CHILDREN && _which(functor, Tuple{T}) === _DEFAULT_FUNCTOR1
-    kind = get(_FUNCTOR_KINDS, _which(functor, Tuple{Type{T}, T}), _CALL)
+    kind = _functor_kind(T)
   end
   return _Kinds(kind, _which(isleaf, Tuple{T}) === _DEFAULT_ISLEAF)
 end

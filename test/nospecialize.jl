@@ -68,11 +68,27 @@ end
   @test Base.invokelatest(nospecialize_isleaf, x)
 end
 
-@testset "nospecialize_children compiles nothing for a type with the default functor" begin
+struct EFreshMatrix <: AbstractMatrix{Float64}
+  data::Matrix{Float64}
+end
+Base.size(x::EFreshMatrix) = size(x.data)
+Base.getindex(x::EFreshMatrix, i::Int, j::Int) = x.data[i, j]
+
+@testset "nospecialize_children avoids compiling for default functors and array wrappers" begin
   x = EFresh(1.0, :b)
   @test keys(nospecialize_children(x)) == [:a, :b]
   @test !nospecialize_isleaf(x)
-  # `which` may create a MethodInstance, but without compiled code:
+
+  A = EFreshMatrix(ones(2, 3))
+  for w in (A', transpose(A), PermutedDimsArray(A, (2, 1)))
+    c = nospecialize_children(w)
+    @test keys(c) == [:parent]
+    @test only(values(c)) === A
+    @test !nospecialize_isleaf(w)
+  end
+
+  # Match both EFresh and EFreshMatrix. `which` may create a MethodInstance
+  # without compiling code for it.
   compiled_for_EFresh(f) = any(methods(f)) do m
     any(Base.specializations(m)) do mi
       mi !== nothing && isdefined(mi, :cache) && occursin("EFresh", string(mi.specTypes))
@@ -81,4 +97,9 @@ end
   @test !compiled_for_EFresh(Functors.functor)
   @test !compiled_for_EFresh(Functors.children)
   @test !compiled_for_EFresh(Functors.isleaf)
+
+  # A more specific unwrapping method can change what the functor returns.
+  w = A'
+  @eval Base.adjoint(x::Adjoint{Float64, EFreshMatrix}) = parent(x).data
+  @test only(values(Base.invokelatest(nospecialize_children, w))) === A.data
 end
